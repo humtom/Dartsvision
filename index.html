@@ -44,7 +44,8 @@ video{width:100%;height:100%;object-fit:cover;transform-origin:center center;wil
  <div class="camera"><video id="video" autoplay playsinline muted class="hidden"></video><div id="camPlaceholder" class="camera-placeholder"><div style="font-size:34px">◎</div><b>Kamera nie je zapnutá</b><div class="muted">Umiestni telefón tak, aby bolo vidieť celý terč.</div></div></div>
  <div class="zoom-control"><label class="muted" for="zoomSlider">Zoom</label><input id="zoomSlider" type="range" min="1" max="5" step="0.1" value="1" aria-label="Zoom kamery od 1× do 5×" disabled><output class="zoom-value" id="zoomValue" for="zoomSlider">1×</output></div>
  <div class="camera-status"><span class="muted" id="camStatus">Čaká sa na povolenie kamery</span><button class="primary" id="cameraBtn">Zapnúť kameru</button></div>
- <p class="notice" style="margin-bottom:0">Táto prvá verzia zobrazuje živý obraz z kamery. Automatické rozpoznávanie zapichnutých šípok ešte nie je implementované; na otestovanie hry môžeš zatiaľ označovať zásahy ťuknutím na terč nižšie.</p>
+ <div class="controls" style="margin-top:10px"><button id="autoCountBtn" disabled>Nastaviť automatické počítanie</button></div>
+ <p class="notice" style="margin-bottom:0">Automatické počítanie používa porovnanie obrazu pred a po hode. Pre správne skóre najprv nastav terč v zábere kamery. Svetelné zmeny môžu ovplyvniť rozpoznanie; zásah môžeš opraviť ručne na terči nižšie.</p>
 </section>
 <section class="panel wide">
  <div class="row"><h2>Terč · zadaj zásah</h2><span class="muted">Ťukni na pole</span></div>
@@ -129,6 +130,7 @@ const zoomValue=document.getElementById('zoomValue');
 let activeStream=null;
 let hardwareZoom=null;
 let zoomRequest=0;
+let autoCountReady=false, calibrationStep=0, boardCenter=null, boardRadius=0, boardTopAngle=0, lastFrame=null, autoCountTimer=null, lastDetectedAt=0;
 function updateZoomLabel(value){zoomValue.value=Number(value).toFixed(1).replace(/\.0$/,'')+'×';zoomValue.textContent=zoomValue.value}
 async function setZoom(value){
  const request=++zoomRequest, desired=Number(value);
@@ -144,6 +146,67 @@ async function setZoom(value){
  if(request===zoomRequest)video.style.transform='scale('+Math.max(1,desired/hardwareLevel)+')';
 }
 zoomSlider.addEventListener('input',()=>setZoom(zoomSlider.value));
+const autoCountBtn=document.getElementById('autoCountBtn');
+const frameCanvas=document.createElement('canvas');frameCanvas.width=320;frameCanvas.height=240;
+const frameContext=frameCanvas.getContext('2d',{willReadFrequently:true});
+function captureFrame(){
+ if(!video.videoWidth||!video.videoHeight)return null;
+ const sourceRatio=video.videoWidth/video.videoHeight, targetRatio=4/3;
+ let sx=0,sy=0,sw=video.videoWidth,sh=video.videoHeight;
+ if(sourceRatio>targetRatio){sw=video.videoHeight*targetRatio;sx=(video.videoWidth-sw)/2;}else{sh=video.videoWidth/targetRatio;sy=(video.videoHeight-sh)/2;}
+ frameContext.drawImage(video,sx,sy,sw,sh,0,0,320,240);
+ return frameContext.getImageData(0,0,320,240).data;
+}
+function framePoint(event){const r=video.getBoundingClientRect();return{x:(event.clientX-r.left)/r.width*320,y:(event.clientY-r.top)/r.height*240};}
+video.addEventListener('click',event=>{
+ if(!calibrationStep)return;
+ const p=framePoint(event);
+ if(calibrationStep===1){boardCenter=p;calibrationStep=2;camStatus.textContent='Ťukni na vonkajší okraj terča v strede poľa 20.';return;}
+ boardRadius=Math.hypot(p.x-boardCenter.x,p.y-boardCenter.y);
+ boardTopAngle=Math.atan2(p.y-boardCenter.y,p.x-boardCenter.x);
+ if(boardRadius<30){calibrationStep=1;camStatus.textContent='Bod je príliš blízko stredu. Ťukni na stred terča.';return;}
+ calibrationStep=0;autoCountReady=true;lastFrame=captureFrame();autoCountBtn.textContent='Vypnúť automatické počítanie';autoCountBtn.disabled=false;
+ camStatus.textContent='Terč nastavený · automatické počítanie je aktívne';
+ autoCountTimer=setInterval(detectNewDart,500);
+});
+autoCountBtn.onclick=()=>{
+ if(!activeStream)return;
+ if(autoCountReady){autoCountReady=false;calibrationStep=0;clearInterval(autoCountTimer);autoCountTimer=null;lastFrame=null;zoomSlider.disabled=false;autoCountBtn.textContent='Nastaviť automatické počítanie';camStatus.textContent='Automatické počítanie je vypnuté';return;}
+ zoomSlider.value='1';setZoom(1);zoomSlider.disabled=true;
+ autoCountBtn.disabled=true;autoCountBtn.textContent='Ťukni na stred terča…';calibrationStep=1;
+ camStatus.textContent='Ťukni do obrazu kamery presne na stred terča.';
+ setTimeout(()=>{if(calibrationStep)autoCountBtn.disabled=false;},100);
+};
+function scorePoint(x,y){
+ const dx=x-boardCenter.x,dy=y-boardCenter.y,r=Math.hypot(dx,dy)/boardRadius;
+ if(r>1.08)return null;
+ if(r<.06)return{value:50,label:'Bullseye'};
+ if(r<.12)return{value:25,label:'Outer bull'};
+ const angle=(Math.atan2(dy,dx)-boardTopAngle+Math.PI*2)%(Math.PI*2);
+ const sector=Math.floor((angle+Math.PI/20)/(Math.PI/10))%20;
+ const number=nums[sector];let multiplier=r>=.92?2:r>=.48&&r<=.57?3:1;
+ return{value:number*multiplier,label:(multiplier===3?'T':multiplier===2?'D':'S')+number};
+}
+function detectNewDart(){
+ if(!autoCountReady||calibrationStep||!activeStream||state.turn!==0||state.over||state.darts.length>=3)return;
+ const current=captureFrame();if(!current)return;if(!lastFrame){lastFrame=current;return;}
+ if(Date.now()-lastDetectedAt<1300)return;
+ let count=0,sx=0,sy=0,best=Infinity,bx=0,by=0;
+ for(let y=0;y<240;y++)for(let x=0;x<320;x++){
+  const i=(y*320+x)*4,d=Math.max(Math.abs(current[i]-lastFrame[i]),Math.abs(current[i+1]-lastFrame[i+1]),Math.abs(current[i+2]-lastFrame[i+2]));
+  if(d<65)continue;
+  const distance=Math.hypot(x-boardCenter.x,y-boardCenter.y);
+  if(distance>boardRadius*1.08)continue;
+  count++;sx+=x;sy+=y;
+  if(distance<best){best=distance;bx=x;by=y;}
+ }
+ lastFrame=current;
+ if(count<24||count>3200)return;
+ const hit=scorePoint(bx,by);if(!hit)return;
+ lastDetectedAt=Date.now();
+ document.getElementById('message').textContent='Automaticky rozpoznaný zásah: '+hit.label+' · '+hit.value;
+ add(hit.value,hit.label);
+}
 function resetZoom(){
  zoomRequest++;
  hardwareZoom=null;
@@ -186,6 +249,7 @@ async function startCamera(){
   cameraBtn.textContent='Vypnúť kameru';
   cameraBtn.disabled=false;
   cameraBtn.onclick=stopCamera;
+  autoCountBtn.disabled=false;
  }catch(e){
   const messages={
    SECURE_CONTEXT:'Toto otvorenie stránky nepodporuje kameru. Otvor DartVision cez HTTPS adresu v Safari.',
@@ -202,6 +266,7 @@ async function startCamera(){
 function stopCamera(){
  if(activeStream) activeStream.getTracks().forEach(track=>track.stop());
  activeStream=null;
+ clearInterval(autoCountTimer);autoCountTimer=null;autoCountReady=false;calibrationStep=0;lastFrame=null;autoCountBtn.disabled=true;autoCountBtn.textContent='Nastaviť automatické počítanie';
  resetZoom();
  video.srcObject=null;
  video.classList.add('hidden');
