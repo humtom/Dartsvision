@@ -17,7 +17,8 @@ h2{font-size:16px;margin:0 0 12px} .muted{color:var(--muted);font-size:13px}
 button,select{background:#263b47;color:white;border:1px solid #3b5361;border-radius:11px;padding:11px 14px;font:inherit}
 button.primary{background:var(--green);color:#082116;border:0;font-weight:800}button:disabled{opacity:.45}
 .controls{display:flex;flex-wrap:wrap;gap:8px}.camera{position:relative;background:#071016;border-radius:14px;overflow:hidden;aspect-ratio:4/3;display:grid;place-items:center}
-video{width:100%;height:100%;object-fit:cover}.camera-placeholder{position:absolute;text-align:center;padding:20px;color:var(--muted)}
+video{width:100%;height:100%;object-fit:cover;transform-origin:center center;will-change:transform}.camera-placeholder{position:absolute;text-align:center;padding:20px;color:var(--muted)}
+.zoom-control{display:grid;grid-template-columns:auto minmax(100px,1fr) auto;align-items:center;gap:10px;margin-top:12px}.zoom-control input{width:100%;accent-color:var(--green);touch-action:pan-y}.zoom-value{font-variant-numeric:tabular-nums;min-width:42px;text-align:right;font-weight:700;color:var(--green)}
 .camera-status{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:10px}
 .board-wrap{display:flex;justify-content:center;padding:5px}.board{width:min(82vw,330px);height:auto;touch-action:manipulation;cursor:crosshair}
 .board-note{text-align:center;color:var(--muted);font-size:12px;margin-top:5px}
@@ -41,6 +42,7 @@ video{width:100%;height:100%;object-fit:cover}.camera-placeholder{position:absol
 <section class="panel">
  <h2>Kamera terča</h2>
  <div class="camera"><video id="video" autoplay playsinline muted class="hidden"></video><div id="camPlaceholder" class="camera-placeholder"><div style="font-size:34px">◎</div><b>Kamera nie je zapnutá</b><div class="muted">Umiestni telefón tak, aby bolo vidieť celý terč.</div></div></div>
+ <div class="zoom-control"><label class="muted" for="zoomSlider">Zoom</label><input id="zoomSlider" type="range" min="1" max="5" step="0.1" value="1" aria-label="Zoom kamery od 1× do 5×" disabled><output class="zoom-value" id="zoomValue" for="zoomSlider">1×</output></div>
  <div class="camera-status"><span class="muted" id="camStatus">Čaká sa na povolenie kamery</span><button class="primary" id="cameraBtn">Zapnúť kameru</button></div>
  <p class="notice" style="margin-bottom:0">Táto prvá verzia zobrazuje živý obraz z kamery. Automatické rozpoznávanie zapichnutých šípok ešte nie je implementované; na otestovanie hry môžeš zatiaľ označovať zásahy ťuknutím na terč nižšie.</p>
 </section>
@@ -122,7 +124,34 @@ document.getElementById('level').onchange=e=>document.getElementById('levelLabel
 const video=document.getElementById('video');
 const cameraBtn=document.getElementById('cameraBtn');
 const camStatus=document.getElementById('camStatus');
+const zoomSlider=document.getElementById('zoomSlider');
+const zoomValue=document.getElementById('zoomValue');
 let activeStream=null;
+let hardwareZoom=null;
+let zoomRequest=0;
+function updateZoomLabel(value){zoomValue.value=Number(value).toFixed(1).replace(/\.0$/,'')+'×';zoomValue.textContent=zoomValue.value}
+async function setZoom(value){
+ const request=++zoomRequest, desired=Number(value);
+ updateZoomLabel(desired);
+ if(!activeStream)return;
+ const track=activeStream.getVideoTracks()[0];
+ let hardwareLevel=1;
+ if(hardwareZoom&&track){
+  hardwareLevel=Math.min(hardwareZoom.max,Math.max(hardwareZoom.min,desired));
+  try{await track.applyConstraints({advanced:[{zoom:hardwareLevel}]});}
+  catch(e){hardwareZoom=null;hardwareLevel=1;}
+ }
+ if(request===zoomRequest)video.style.transform='scale('+Math.max(1,desired/hardwareLevel)+')';
+}
+zoomSlider.addEventListener('input',()=>setZoom(zoomSlider.value));
+function resetZoom(){
+ zoomRequest++;
+ hardwareZoom=null;
+ zoomSlider.value='1';
+ zoomSlider.disabled=true;
+ video.style.transform='';
+ updateZoomLabel(1);
+}
 async function startCamera(){
  cameraBtn.disabled=true;
  camStatus.textContent='Kontrolujem prístup ku kamere…';
@@ -144,11 +173,16 @@ async function startCamera(){
    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:true});
   }
   activeStream=stream;
+  const track=stream.getVideoTracks()[0];
+  const capabilities=track?.getCapabilities?.();
+  hardwareZoom=capabilities?.zoom?{min:Number(capabilities.zoom.min)||1,max:Number(capabilities.zoom.max)||1}:null;
+  zoomSlider.disabled=false;
+  await setZoom(zoomSlider.value);
   video.srcObject=stream;
   video.classList.remove('hidden');
   document.getElementById('camPlaceholder').classList.add('hidden');
   await video.play();
-  camStatus.textContent='Kamera je aktívna · '+(stream.getVideoTracks()[0]?.label||'video');
+  camStatus.textContent='Kamera je aktívna · '+(stream.getVideoTracks()[0]?.label||'video')+(hardwareZoom?' · hardvérový zoom':' · digitálny zoom');
   cameraBtn.textContent='Vypnúť kameru';
   cameraBtn.disabled=false;
   cameraBtn.onclick=stopCamera;
@@ -168,6 +202,7 @@ async function startCamera(){
 function stopCamera(){
  if(activeStream) activeStream.getTracks().forEach(track=>track.stop());
  activeStream=null;
+ resetZoom();
  video.srcObject=null;
  video.classList.add('hidden');
  document.getElementById('camPlaceholder').classList.remove('hidden');
