@@ -18,6 +18,7 @@ button,select{background:#263b47;color:white;border:1px solid #3b5361;border-rad
 button.primary{background:var(--green);color:#082116;border:0;font-weight:800}button:disabled{opacity:.45}
 .controls{display:flex;flex-wrap:wrap;gap:8px}.camera{position:relative;background:#071016;border-radius:14px;overflow:hidden;aspect-ratio:4/3;display:grid;place-items:center}
 video{width:100%;height:100%;object-fit:cover;transform-origin:center center;will-change:transform}.camera-placeholder{position:absolute;text-align:center;padding:20px;color:var(--muted)}
+.scan-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .zoom-control{display:grid;grid-template-columns:auto minmax(100px,1fr) auto;align-items:center;gap:10px;margin-top:12px}.zoom-control input{width:100%;accent-color:var(--green);touch-action:pan-y}.zoom-value{font-variant-numeric:tabular-nums;min-width:42px;text-align:right;font-weight:700;color:var(--green)}
 .camera-status{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:10px}
 .board-wrap{display:flex;justify-content:center;padding:5px}.board{width:min(82vw,330px);height:auto;touch-action:manipulation;cursor:crosshair}
@@ -41,12 +42,12 @@ video{width:100%;height:100%;object-fit:cover;transform-origin:center center;wil
 </section>
 <section class="panel">
  <h2>Kamera terča</h2>
- <div class="camera"><video id="video" autoplay playsinline muted class="hidden"></video><div id="camPlaceholder" class="camera-placeholder"><div style="font-size:34px">◎</div><b>Kamera nie je zapnutá</b><div class="muted">Umiestni telefón tak, aby bolo vidieť celý terč.</div></div></div>
+ <div class="camera"><video id="video" autoplay playsinline muted class="hidden"></video><canvas id="scanOverlay" class="scan-overlay hidden" width="320" height="240"></canvas><div id="camPlaceholder" class="camera-placeholder"><div style="font-size:34px">◎</div><b>Kamera nie je zapnutá</b><div class="muted">Terč môže byť snímaný aj z uhla.</div></div></div>
  <div class="zoom-control"><label class="muted" for="zoomSlider">Zoom</label><input id="zoomSlider" type="range" min="1" max="5" step="0.1" value="1" aria-label="Zoom kamery od 1× do 5×" disabled><output class="zoom-value" id="zoomValue" for="zoomSlider">1×</output></div>
  <div class="camera-status"><span class="muted" id="camStatus">Čaká sa na povolenie kamery</span><button class="primary" id="cameraBtn">Zapnúť kameru</button></div>
- <div class="controls" style="margin-top:10px"><button id="autoCountBtn" disabled>Nastaviť automatické počítanie</button></div>
+ <div class="controls" style="margin-top:10px"><button id="autoCountBtn" disabled>Naskenovať terč a počítať</button></div>
  <div id="autoCandidate" class="controls hidden" style="margin-top:8px"><button id="confirmCandidate" class="primary">Potvrdiť zásah</button><button id="rejectCandidate">Zahodiť rozpoznanie</button></div>
- <p class="notice" style="margin-bottom:0">Kamera navrhne zásah po hode; potvrď ho, aby sa pripočítal. Po kole a AI odstráň šípky z terča a stlač „Pripraviť ďalší ťah“.</p>
+ <p class="notice" style="margin-bottom:0">Kamera automaticky vyhľadá terč a zobrazí jeho kruhy aj polia. Skontroluj návrh zásahu pred potvrdením. Pri dostupnom hardvérovom zoome používa kamera optické priblíženie.</p>
 </section>
 <section class="panel wide">
  <div class="row"><h2>Terč · zadaj zásah</h2><span class="muted">Ťukni na pole</span></div>
@@ -61,8 +62,11 @@ video{width:100%;height:100%;object-fit:cover;transform-origin:center center;wil
  <p class="muted" id="message" aria-live="polite">Začni novú hru alebo zadaj svoj prvý zásah.</p>
 </section>
 </main>
+<script>window.Module=window.Module||{};window.Module.onRuntimeInitialized=()=>{window.dartVisionCvReady=true;};</script>
+<script async src="https://docs.opencv.org/4.10.0/opencv.js"></script>
 <script>
 const svg=document.getElementById('board'), nums=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+const RINGS={bull:6.35/170,outerBull:15.9/170,trebleInner:99.4/170,trebleOuter:107.4/170,doubleInner:162/170,outer:1};
 let state={scores:[501,501],turn:0,darts:[],history:[],totals:[0,0],visits:[0,0],selected:null,over:false,turnComplete:false,visitStart:[501,501]};
 const NS='http://www.w3.org/2000/svg';
 function el(tag,attrs){let n=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,v));return n}
@@ -79,18 +83,18 @@ function drawBoard(){
    let path=el('path',{d,fill,stroke:'#777','stroke-width':'.45','data-i':i});svg.appendChild(path);
   }
   let c=i%2?'#e7e2d5':'#161b1f',red=i%2?'#d94c43':'#2e9b65';
-  sector(12,48,c);sector(48,57,red);sector(57,92,c);sector(92,100,red);
+  sector(RINGS.outerBull*100,RINGS.trebleInner*100,c);sector(RINGS.trebleInner*100,RINGS.trebleOuter*100,red);sector(RINGS.trebleOuter*100,RINGS.doubleInner*100,c);sector(RINGS.doubleInner*100,100,red);
   let t=el('text',{x:105*Math.cos((a0+a1)/2),y:105*Math.sin((a0+a1)/2)+3,'text-anchor':'middle','font-size':'7',fill:'#fff'});t.textContent=nums[i];svg.appendChild(t);
  }
- svg.appendChild(el('circle',{r:12,fill:'#2e9b65',stroke:'#111','stroke-width':'.8'}));
- svg.appendChild(el('circle',{r:6,fill:'#d94c43',stroke:'#111','stroke-width':'.8'}));
+ svg.appendChild(el('circle',{r:RINGS.outerBull*100,fill:'#2e9b65',stroke:'#111','stroke-width':'.8'}));
+ svg.appendChild(el('circle',{r:RINGS.bull*100,fill:'#d94c43',stroke:'#111','stroke-width':'.8'}));
  svg.addEventListener('click',pickHit);
 }
 function pickHit(e){
  if(state.over||state.turn!==0||state.turnComplete||state.darts.length>=3)return;
  const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());
- let r=Math.hypot(q.x,q.y),a=(Math.atan2(q.y,q.x)*180/Math.PI+99+360)%360,idx=Math.floor(a/18)%20,n=nums[idx],mult=r<48?1:r<57?3:r<=100?2:0;
- let value=r>100?0:r<6?50:r<12?25:n*mult,label=r>100?'Miss':r<6?'Bullseye':r<12?'Outer bull':mult===1?'S'+n:mult===2?'D'+n:'T'+n;
+ let r=Math.hypot(q.x,q.y)/100,a=(Math.atan2(q.y,q.x)*180/Math.PI+99+360)%360,idx=Math.floor(a/18)%20,n=nums[idx],mult=r<RINGS.trebleInner?1:r<RINGS.trebleOuter?3:r<=RINGS.outer?2:0;
+ let value=r>RINGS.outer?0:r<RINGS.bull?50:r<RINGS.outerBull?25:n*mult,label=r>RINGS.outer?'Miss':r<RINGS.bull?'Bullseye':r<RINGS.outerBull?'Outer bull':mult===1?'S'+n:mult===2?'D'+n:'T'+n;
  state.selected={value,label};document.getElementById('selectedHit').textContent=label+' · '+value;document.getElementById('addHit').disabled=false;
 }
 function render(){
@@ -161,26 +165,36 @@ const zoomValue=document.getElementById('zoomValue');
 let activeStream=null;
 let hardwareZoom=null;
 let zoomRequest=0;
-let autoCountReady=false, autoCountSession=false, autoAwaitingReset=false, calibrationStep=0, boardCenter=null, boardRadius=0, boardTopAngle=0, lastFrame=null, motionFrame=null, autoCountTimer=null, lastDetectedAt=0, motionDetectedAt=0, lastBaselineAt=0, candidatePoint=null, candidateFrames=0, pendingHit=null, aiTimer=null, aiGeneration=0;
+let autoCountReady=false, autoCountSession=false, autoAwaitingReset=false, boardTransform=null, lastFrame=null, motionFrame=null, autoCountTimer=null, lastDetectedAt=0, motionDetectedAt=0, lastBaselineAt=0, lastBoardScanAt=0, autoZoomConfigured=false, autoZoomChanging=false, candidatePoint=null, candidateFrames=0, pendingHit=null, aiTimer=null, aiGeneration=0;
 function updateZoomLabel(value){zoomValue.value=Number(value).toFixed(1).replace(/\.0$/,'')+'×';zoomValue.textContent=zoomValue.value}
 async function setZoom(value){
  const request=++zoomRequest, desired=Number(value);
- updateZoomLabel(desired);
  if(!activeStream)return;
  const track=activeStream.getVideoTracks()[0];
  let hardwareLevel=1;
- if(hardwareZoom&&track&&!autoCountSession){
+ if(hardwareZoom&&track){
   hardwareLevel=Math.min(hardwareZoom.max,Math.max(hardwareZoom.min,desired));
   try{await track.applyConstraints({advanced:[{zoom:hardwareLevel}]});}
   catch(e){hardwareZoom=null;hardwareLevel=1;}
  }
- if(request===zoomRequest)video.style.transform='scale('+Math.max(1,desired/hardwareLevel)+')';
+ if(request===zoomRequest){video.style.transform='scale('+Math.max(1,autoCountSession?1:desired/hardwareLevel)+')';updateZoomLabel(autoCountSession?(hardwareZoom?hardwareLevel:1):desired);}
 }
-zoomSlider.addEventListener('input',()=>setZoom(zoomSlider.value));
+zoomSlider.addEventListener('input',async()=>{await setZoom(zoomSlider.value);if(autoCountSession){autoZoomConfigured=true;boardTransform=null;scanOverlay.classList.add('hidden');lastFrame=null;motionFrame=null;lastBoardScanAt=0;}});
 const autoCountBtn=document.getElementById('autoCountBtn');
 const autoCandidate=document.getElementById('autoCandidate');
 const confirmCandidate=document.getElementById('confirmCandidate');
 const rejectCandidate=document.getElementById('rejectCandidate');
+const scanOverlay=document.getElementById('scanOverlay');
+const scanContext=scanOverlay.getContext('2d');
+let openCvPromise=null;
+function loadOpenCv(){
+ if(!openCvPromise)openCvPromise=new Promise((resolve,reject)=>{
+  const end=Date.now()+45000;
+  function poll(){if(window.cv&&typeof window.cv.Mat==='function'){resolve(window.cv);return;}if(Date.now()>end){reject(new Error('OpenCV sa nepodarilo načítať. Skontroluj internetové pripojenie a skús znova.'));return;}setTimeout(poll,100);}
+  poll();
+ });
+ return openCvPromise;
+}
 confirmCandidate.onclick=()=>{if(!pendingHit||state.turn!==0||state.over)return;const hit=pendingHit;pendingHit=null;autoCandidate.classList.add('hidden');document.getElementById('message').textContent='Započítaný zásah: '+hit.label+' · '+hit.value;add(hit.value,hit.label)};
 rejectCandidate.onclick=()=>{pendingHit=null;autoCandidate.classList.add('hidden');lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;camStatus.textContent='Rozpoznanie zahodené · môžeš hádzať ďalej.';};
 const frameCanvas=document.createElement('canvas');frameCanvas.width=320;frameCanvas.height=240;
@@ -190,56 +204,100 @@ function captureFrame(){
  const sourceRatio=video.videoWidth/video.videoHeight, targetRatio=4/3;
  let sx=0,sy=0,sw=video.videoWidth,sh=video.videoHeight;
  if(sourceRatio>targetRatio){sw=video.videoHeight*targetRatio;sx=(video.videoWidth-sw)/2;}else{sh=video.videoWidth/targetRatio;sy=(video.videoHeight-sh)/2;}
- if(autoCountSession){const z=Math.max(1,Number(zoomSlider.value)||1),cropW=sw/z,cropH=sh/z;sx+=(sw-cropW)/2;sy+=(sh-cropH)/2;sw=cropW;sh=cropH;}
  frameContext.drawImage(video,sx,sy,sw,sh,0,0,320,240);
  return frameContext.getImageData(0,0,320,240).data;
 }
-function framePoint(event){const r=video.parentElement.getBoundingClientRect();return{x:(event.clientX-r.left)/r.width*320,y:(event.clientY-r.top)/r.height*240};}
-video.addEventListener('click',event=>{
- if(!calibrationStep)return;
- const p=framePoint(event);
- if(calibrationStep===1){boardCenter=p;calibrationStep=2;camStatus.textContent='Ťukni na vonkajší okraj terča v strede poľa 20.';return;}
- boardRadius=Math.hypot(p.x-boardCenter.x,p.y-boardCenter.y);
- boardTopAngle=Math.atan2(p.y-boardCenter.y,p.x-boardCenter.x);
- if(boardRadius<30){calibrationStep=1;camStatus.textContent='Bod je príliš blízko stredu. Ťukni na stred terča.';return;}
- calibrationStep=0;autoCountReady=true;lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;autoCountBtn.textContent='Vypnúť automatické počítanie';autoCountBtn.disabled=false;
- camStatus.textContent='Terč nastavený · automatické počítanie je aktívne';
- autoCountTimer=setInterval(detectNewDart,500);
-});
 autoCountBtn.onclick=async()=>{
  if(!activeStream)return;
- if(autoAwaitingReset){lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;autoAwaitingReset=false;autoCountBtn.textContent='Vypnúť automatické počítanie';camStatus.textContent='Terč je pripravený · môžeš hádzať.';return;}
- if(autoCountReady){autoCountReady=false;autoCountSession=false;autoAwaitingReset=false;pendingHit=null;autoCandidate.classList.add('hidden');calibrationStep=0;clearInterval(autoCountTimer);autoCountTimer=null;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;await setZoom(zoomSlider.value);autoCountBtn.textContent='Nastaviť automatické počítanie';camStatus.textContent='Automatické počítanie je vypnuté';return;}
- zoomSlider.value='1';await setZoom(1);autoCountSession=true;
- autoCountBtn.disabled=true;autoCountBtn.textContent='Ťukni na stred terča…';calibrationStep=1;
- camStatus.textContent='Ťukni do obrazu kamery presne na stred terča.';
- setTimeout(()=>{if(calibrationStep)autoCountBtn.disabled=false;},100);
+ if(autoAwaitingReset){lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;autoAwaitingReset=false;camStatus.textContent='Terč je pripravený · môžeš hádzať.';return;}
+ if(autoCountReady){autoCountReady=false;autoCountSession=false;autoAwaitingReset=false;pendingHit=null;autoCandidate.classList.add('hidden');clearInterval(autoCountTimer);autoCountTimer=null;boardTransform=null;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;scanOverlay.classList.add('hidden');zoomSlider.disabled=false;await setZoom(zoomSlider.value);autoCountBtn.textContent='Naskenovať terč a počítať';camStatus.textContent='Automatické počítanie je vypnuté';return;}
+ autoCountSession=true;autoZoomConfigured=false;zoomSlider.value='1';await setZoom(1);zoomSlider.disabled=!hardwareZoom;
+ autoCountReady=true;autoCountBtn.disabled=false;autoCountBtn.textContent='Vypnúť automatické počítanie';camStatus.textContent='Načítavam skener terča…';
+ try{await loadOpenCv();}catch(e){autoCountReady=false;autoCountSession=false;zoomSlider.disabled=false;autoCountBtn.textContent='Naskenovať terč a počítať';camStatus.textContent=e.message;return;}
+ boardTransform=null;lastFrame=null;motionFrame=null;lastBoardScanAt=0;autoCountTimer=setInterval(detectNewDart,900);camStatus.textContent=hardwareZoom?'Hľadám terč · optický zoom':'Hľadám terč · optický zoom na tomto zariadení nie je dostupný';
 };
+function boardPoint(x,y){
+ const t=boardTransform,dx=x-t.cx,dy=y-t.cy,c=Math.cos(t.angle),s=Math.sin(t.angle);
+ const u=(c*dx+s*dy)/t.a,v=(-s*dx+c*dy)/t.b;
+ return{u,v,r:Math.hypot(u,v)};
+}
 function scorePoint(x,y){
- const dx=x-boardCenter.x,dy=y-boardCenter.y,r=Math.hypot(dx,dy)/boardRadius;
+ const p=boardPoint(x,y),r=p.r;
  if(r>1)return{value:0,label:'Miss'};
- if(r<.06)return{value:50,label:'Bullseye'};
- if(r<.12)return{value:25,label:'Outer bull'};
- const angle=(Math.atan2(dy,dx)-boardTopAngle+Math.PI*2)%(Math.PI*2);
- const sector=Math.floor((angle+Math.PI/20)/(Math.PI/10))%20;
- const number=nums[sector];let multiplier=r>=.92?2:r>=.48&&r<=.57?3:1;
+ if(r<RINGS.bull)return{value:50,label:'Bullseye'};
+ if(r<RINGS.outerBull)return{value:25,label:'Outer bull'};
+ const angle=(Math.atan2(p.v,p.u)-boardTransform.topAngle+Math.PI*4)%(Math.PI*2);
+ const sector=Math.floor((angle+Math.PI/20)/(Math.PI/10))%20,number=nums[sector];
+ const multiplier=r>=RINGS.doubleInner?2:r>=RINGS.trebleInner&&r<=RINGS.trebleOuter?3:1;
  return{value:number*multiplier,label:(multiplier===3?'T':multiplier===2?'D':'S')+number};
 }
+function drawScanOverlay(){
+ scanContext.clearRect(0,0,320,240);
+ if(!boardTransform){scanOverlay.classList.add('hidden');return;}
+ scanOverlay.classList.remove('hidden');const t=boardTransform,c=Math.cos(t.angle),s=Math.sin(t.angle);
+ const point=(r,a)=>({x:t.cx+c*t.a*r*Math.cos(a)-s*t.b*r*Math.sin(a),y:t.cy+s*t.a*r*Math.cos(a)+c*t.b*r*Math.sin(a)});
+ scanContext.strokeStyle='#42d392';scanContext.lineWidth=1.5;
+ for(const r of [RINGS.bull,RINGS.outerBull,RINGS.trebleInner,RINGS.trebleOuter,RINGS.doubleInner,RINGS.outer]){scanContext.beginPath();scanContext.ellipse(t.cx,t.cy,t.a*r,t.b*r,t.angle,0,Math.PI*2);scanContext.stroke();}
+ for(let i=0;i<20;i++){const p=point(1,(i-.5)*Math.PI/10+t.topAngle),label=point(1.045,i*Math.PI/10+t.topAngle);scanContext.beginPath();scanContext.moveTo(t.cx,t.cy);scanContext.lineTo(p.x,p.y);scanContext.stroke();scanContext.fillStyle='#fff';scanContext.font='10px system-ui';scanContext.fillText(String(nums[i]),label.x-4,label.y+3);}
+ const top=point(.83,t.topAngle);scanContext.strokeStyle='#ffcb66';scanContext.lineWidth=2;scanContext.beginPath();scanContext.moveTo(t.cx,t.cy);scanContext.lineTo(top.x,top.y);scanContext.stroke();
+ scanContext.fillStyle='#ffcb66';scanContext.font='bold 14px system-ui';scanContext.fillText('20',top.x-6,top.y-4);
+}
+function detectDartboard(){
+ const cv=window.cv,src=cv.imread(frameCanvas),gray=new cv.Mat(),blur=new cv.Mat(),edges=new cv.Mat(),contours=new cv.MatVector(),hierarchy=new cv.Mat();
+ let best=null;
+ try{
+  cv.cvtColor(src,gray,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(gray,blur,new cv.Size(5,5),1.2);cv.Canny(blur,edges,45,130);
+  cv.findContours(edges,contours,hierarchy,cv.RETR_LIST,cv.CHAIN_APPROX_NONE);
+  const image=frameContext.getImageData(0,0,320,240).data;
+  const sample=(cx,cy,a,b,angle,r)=>{let hits=0;for(let i=0;i<36;i++){const q=i*Math.PI/18,co=Math.cos(angle),si=Math.sin(angle),x=Math.round(cx+co*a*r*Math.cos(q)-si*b*r*Math.sin(q)),y=Math.round(cy+si*a*r*Math.cos(q)+co*b*r*Math.sin(q));if(x<1||x>=319||y<1||y>=239)continue;const k=(y*320+x)*4,max=Math.max(image[k],image[k+1],image[k+2]),min=Math.min(image[k],image[k+1],image[k+2]);if(max-min>32&&max>70)hits++;}return hits;};
+  for(let i=0;i<contours.size();i++){
+   const contour=contours.get(i);
+   if(contour.rows<40){contour.delete();continue;}
+   const area=cv.contourArea(contour);
+   if(area<2200){contour.delete();continue;}
+   let e;try{e=cv.fitEllipse(contour);}catch(err){contour.delete();continue;}
+   contour.delete();
+   let a=e.size.width/2,b=e.size.height/2,angle=e.angle*Math.PI/180;
+   if(a<b){const old=a;a=b;b=old;angle+=Math.PI/2;}
+   const ellipseArea=Math.PI*a*b,ratio=area/ellipseArea,aspect=b/a;
+   if(a<38||b<25||aspect<.30||aspect>1.01||ratio<.18||ratio>1.45)continue;
+   const outerHits=sample(e.center.x,e.center.y,a,b,angle,.975),tripleHits=sample(e.center.x,e.center.y,a,b,angle,.607);
+   if(outerHits<8||tripleHits<6)continue;
+   const quality=ellipseArea*(outerHits+tripleHits);
+   if(!best||quality>best.quality){
+    const topU=-Math.sin(angle)/a,topV=-Math.cos(angle)/b;
+    best={cx:e.center.x,cy:e.center.y,a,b,angle,topAngle:Math.atan2(topV,topU),quality,outerHits,tripleHits};
+   }
+  }
+ }catch(err){console.warn('Skenovanie terča zlyhalo',err);}
+ finally{src.delete();gray.delete();blur.delete();edges.delete();contours.delete();hierarchy.delete();}
+ return best;
+}
+function scanBaseline(frame){lastFrame=frame;motionFrame=frame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;}
 function detectNewDart(){
- if(!autoCountReady||pendingHit||autoAwaitingReset||calibrationStep||!activeStream||state.turn!==0||state.over||state.turnComplete||state.darts.length>=3)return;
+ if(!autoCountReady||autoZoomChanging||pendingHit||autoAwaitingReset||!activeStream||state.turn!==0||state.over||state.turnComplete||state.darts.length>=3)return;
  const current=captureFrame();if(!current)return;
- if(!lastFrame||!motionFrame){lastFrame=current;motionFrame=current;lastBaselineAt=Date.now();return;}
- const now=Date.now(),pixels=320*240;
- let motionPixels=0;
+ const now=Date.now();
+ if(!boardTransform||now-lastBoardScanAt>1400){
+  const found=detectDartboard();lastBoardScanAt=now;
+  if(found){boardTransform=found;drawScanOverlay();camStatus.textContent='Terč nájdený · uhly a polia automaticky prispôsobené';}
+  else if(!boardTransform){scanOverlay.classList.add('hidden');camStatus.textContent='Hľadám celý terč v obraze · oddiaľ kameru, ak sa nezmestí';lastFrame=current;motionFrame=current;return;}
+  if(found&&!autoZoomConfigured){
+   autoZoomConfigured=true;
+   if(hardwareZoom){const safeFactor=Math.min(93/found.b,124/found.a),target=Math.min(5,hardwareZoom.max,Math.max(hardwareZoom.min,safeFactor));if(target>Number(zoomSlider.value)+.15){autoZoomChanging=true;zoomSlider.value=target.toFixed(1);setZoom(target).then(()=>{boardTransform=null;lastBoardScanAt=0;lastFrame=null;motionFrame=null;autoZoomChanging=false;});return;}}
+  }
+  if(found&&!lastFrame)scanBaseline(current);
+ }
+ if(!boardTransform)return;
+ if(!lastFrame||!motionFrame){scanBaseline(current);return;}
+ const pixels=320*240;let motionPixels=0;
  for(let i=0;i<current.length;i+=4){if(Math.max(Math.abs(current[i]-motionFrame[i]),Math.abs(current[i+1]-motionFrame[i+1]),Math.abs(current[i+2]-motionFrame[i+2]))>55)motionPixels++;}
- motionFrame=current;
- if(motionPixels>1800&&motionPixels<22000)motionDetectedAt=now;
- // Let the baseline follow slow exposure changes only when no throw motion is present.
- if(now-motionDetectedAt>5000&&now-lastBaselineAt>8000){lastFrame=current;lastBaselineAt=now;candidatePoint=null;candidateFrames=0;return;}
+ motionFrame=current;if(motionPixels>1800&&motionPixels<22000)motionDetectedAt=now;
+ if(now-motionDetectedAt>5000&&now-lastBaselineAt>8000){scanBaseline(current);return;}
  if(now-motionDetectedAt>5000||now-lastDetectedAt<1800){candidatePoint=null;candidateFrames=0;return;}
  const mask=new Uint8Array(pixels);let changed=0;
  for(let y=0;y<240;y++)for(let x=0;x<320;x++){
-  if(Math.hypot(x-boardCenter.x,y-boardCenter.y)>boardRadius*1.08)continue;
+  if(boardPoint(x,y).r>1.08)continue;
   const i=(y*320+x)*4;
   if(Math.max(Math.abs(current[i]-lastFrame[i]),Math.abs(current[i+1]-lastFrame[i+1]),Math.abs(current[i+2]-lastFrame[i+2]))>70){mask[y*320+x]=1;changed++;}
  }
@@ -247,13 +305,11 @@ function detectNewDart(){
  let largest=null;const queue=new Int32Array(pixels);
  for(let start=0;start<pixels;start++){
   if(!mask[start])continue;
-  let head=0,tail=0,minX=320,maxX=0,minY=240,maxY=0,count=0,sumX=0,sumY=0,sumXX=0,sumYY=0,sumXY=0,near=Infinity,tipX=0,tipY=0;
+  let head=0,tail=0,count=0,sumX=0,sumY=0,sumXX=0,sumYY=0,sumXY=0,near=Infinity,tipX=0,tipY=0;
   queue[tail++]=start;mask[start]=0;
   while(head<tail){
-   const pos=queue[head++],x=pos%320,y=(pos/320)|0;count++;
-   minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
-   sumX+=x;sumY+=y;sumXX+=x*x;sumYY+=y*y;sumXY+=x*y;
-   const centerDist=Math.hypot(x-boardCenter.x,y-boardCenter.y);if(centerDist<near){near=centerDist;tipX=x;tipY=y;}
+   const pos=queue[head++],x=pos%320,y=(pos/320)|0;count++;sumX+=x;sumY+=y;sumXX+=x*x;sumYY+=y*y;sumXY+=x*y;
+   const p=boardPoint(x,y);if(p.r<near){near=p.r;tipX=x;tipY=y;}
    for(let yy=Math.max(0,y-1);yy<=Math.min(239,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(319,x+1);xx++){const n=yy*320+xx;if(mask[n]){mask[n]=0;queue[tail++]=n;}}
   }
   if(count<16||count>1200)continue;
@@ -264,12 +320,9 @@ function detectNewDart(){
  }
  if(!largest){candidatePoint=null;candidateFrames=0;return;}
  if(candidatePoint&&Math.hypot(largest.x-candidatePoint.x,largest.y-candidatePoint.y)<10)candidateFrames++;else candidateFrames=1;
- candidatePoint={x:largest.x,y:largest.y};
- if(candidateFrames<3)return;
+ candidatePoint={x:largest.x,y:largest.y};if(candidateFrames<3)return;
  const hit=scorePoint(largest.x,largest.y);if(!hit)return;
- lastFrame=current;lastBaselineAt=now;motionDetectedAt=0;candidatePoint=null;candidateFrames=0;lastDetectedAt=now;pendingHit=hit;
- confirmCandidate.textContent='Započítať '+hit.label+' · '+hit.value;
- autoCandidate.classList.remove('hidden');
+ scanBaseline(current);lastDetectedAt=now;pendingHit=hit;confirmCandidate.textContent='Započítať '+hit.label+' · '+hit.value;autoCandidate.classList.remove('hidden');
  document.getElementById('message').textContent='Kamera rozpoznala možný zásah. Potvrď ho, ak si práve hodil šípku.';
 }
 function resetZoom(){
@@ -331,7 +384,7 @@ async function startCamera(){
 function stopCamera(){
  if(activeStream) activeStream.getTracks().forEach(track=>track.stop());
  activeStream=null;
- clearInterval(autoCountTimer);autoCountTimer=null;autoCountReady=false;autoCountSession=false;autoAwaitingReset=false;pendingHit=null;autoCandidate.classList.add('hidden');calibrationStep=0;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;autoCountBtn.disabled=true;autoCountBtn.textContent='Nastaviť automatické počítanie';
+ clearInterval(autoCountTimer);autoCountTimer=null;autoCountReady=false;autoCountSession=false;autoAwaitingReset=false;pendingHit=null;autoCandidate.classList.add('hidden');boardTransform=null;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;autoZoomConfigured=false;autoZoomChanging=false;scanOverlay.classList.add('hidden');autoCountBtn.disabled=true;autoCountBtn.textContent='Naskenovať terč a počítať';
  resetZoom();
  video.srcObject=null;
  video.classList.add('hidden');
