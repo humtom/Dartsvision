@@ -130,7 +130,7 @@ const zoomValue=document.getElementById('zoomValue');
 let activeStream=null;
 let hardwareZoom=null;
 let zoomRequest=0;
-let autoCountReady=false, calibrationStep=0, boardCenter=null, boardRadius=0, boardTopAngle=0, lastFrame=null, autoCountTimer=null, lastDetectedAt=0;
+let autoCountReady=false, autoCountSession=false, calibrationStep=0, boardCenter=null, boardRadius=0, boardTopAngle=0, lastFrame=null, autoCountTimer=null, lastDetectedAt=0;
 function updateZoomLabel(value){zoomValue.value=Number(value).toFixed(1).replace(/\.0$/,'')+'×';zoomValue.textContent=zoomValue.value}
 async function setZoom(value){
  const request=++zoomRequest, desired=Number(value);
@@ -138,7 +138,7 @@ async function setZoom(value){
  if(!activeStream)return;
  const track=activeStream.getVideoTracks()[0];
  let hardwareLevel=1;
- if(hardwareZoom&&track){
+ if(hardwareZoom&&track&&!autoCountSession){
   hardwareLevel=Math.min(hardwareZoom.max,Math.max(hardwareZoom.min,desired));
   try{await track.applyConstraints({advanced:[{zoom:hardwareLevel}]});}
   catch(e){hardwareZoom=null;hardwareLevel=1;}
@@ -154,10 +154,11 @@ function captureFrame(){
  const sourceRatio=video.videoWidth/video.videoHeight, targetRatio=4/3;
  let sx=0,sy=0,sw=video.videoWidth,sh=video.videoHeight;
  if(sourceRatio>targetRatio){sw=video.videoHeight*targetRatio;sx=(video.videoWidth-sw)/2;}else{sh=video.videoWidth/targetRatio;sy=(video.videoHeight-sh)/2;}
+ if(autoCountSession){const z=Math.max(1,Number(zoomSlider.value)||1),cropW=sw/z,cropH=sh/z;sx+=(sw-cropW)/2;sy+=(sh-cropH)/2;sw=cropW;sh=cropH;}
  frameContext.drawImage(video,sx,sy,sw,sh,0,0,320,240);
  return frameContext.getImageData(0,0,320,240).data;
 }
-function framePoint(event){const r=video.getBoundingClientRect();return{x:(event.clientX-r.left)/r.width*320,y:(event.clientY-r.top)/r.height*240};}
+function framePoint(event){const r=video.parentElement.getBoundingClientRect();return{x:(event.clientX-r.left)/r.width*320,y:(event.clientY-r.top)/r.height*240};}
 video.addEventListener('click',event=>{
  if(!calibrationStep)return;
  const p=framePoint(event);
@@ -169,10 +170,10 @@ video.addEventListener('click',event=>{
  camStatus.textContent='Terč nastavený · automatické počítanie je aktívne';
  autoCountTimer=setInterval(detectNewDart,500);
 });
-autoCountBtn.onclick=()=>{
+autoCountBtn.onclick=async()=>{
  if(!activeStream)return;
- if(autoCountReady){autoCountReady=false;calibrationStep=0;clearInterval(autoCountTimer);autoCountTimer=null;lastFrame=null;zoomSlider.disabled=false;autoCountBtn.textContent='Nastaviť automatické počítanie';camStatus.textContent='Automatické počítanie je vypnuté';return;}
- zoomSlider.value='1';setZoom(1);zoomSlider.disabled=true;
+ if(autoCountReady){autoCountReady=false;autoCountSession=false;calibrationStep=0;clearInterval(autoCountTimer);autoCountTimer=null;lastFrame=null;await setZoom(zoomSlider.value);autoCountBtn.textContent='Nastaviť automatické počítanie';camStatus.textContent='Automatické počítanie je vypnuté';return;}
+ autoCountSession=true;zoomSlider.value='1';await setZoom(1);
  autoCountBtn.disabled=true;autoCountBtn.textContent='Ťukni na stred terča…';calibrationStep=1;
  camStatus.textContent='Ťukni do obrazu kamery presne na stred terča.';
  setTimeout(()=>{if(calibrationStep)autoCountBtn.disabled=false;},100);
@@ -266,7 +267,7 @@ async function startCamera(){
 function stopCamera(){
  if(activeStream) activeStream.getTracks().forEach(track=>track.stop());
  activeStream=null;
- clearInterval(autoCountTimer);autoCountTimer=null;autoCountReady=false;calibrationStep=0;lastFrame=null;autoCountBtn.disabled=true;autoCountBtn.textContent='Nastaviť automatické počítanie';
+ clearInterval(autoCountTimer);autoCountTimer=null;autoCountReady=false;autoCountSession=false;calibrationStep=0;lastFrame=null;autoCountBtn.disabled=true;autoCountBtn.textContent='Nastaviť automatické počítanie';
  resetZoom();
  video.srcObject=null;
  video.classList.add('hidden');
