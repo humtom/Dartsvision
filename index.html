@@ -211,7 +211,9 @@ autoCountBtn.onclick=async()=>{
  if(!activeStream)return;
  if(autoAwaitingReset){lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;autoAwaitingReset=false;camStatus.textContent='Terč je pripravený · môžeš hádzať.';return;}
  if(autoCountReady){autoCountReady=false;autoCountSession=false;autoAwaitingReset=false;pendingHit=null;autoCandidate.classList.add('hidden');clearInterval(autoCountTimer);autoCountTimer=null;boardTransform=null;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;scanOverlay.classList.add('hidden');zoomSlider.disabled=false;await setZoom(zoomSlider.value);autoCountBtn.textContent='Naskenovať terč a počítať';camStatus.textContent='Automatické počítanie je vypnuté';return;}
- autoCountSession=true;autoZoomConfigured=false;zoomSlider.value='1';await setZoom(1);zoomSlider.disabled=!hardwareZoom;
+ // Keep the user's optical zoom when automatic scanning starts. Digital zoom is
+ // intentionally not used by the scanner on cameras without hardware zoom.
+ autoCountSession=true;autoZoomConfigured=false;await setZoom(hardwareZoom?zoomSlider.value:1);zoomSlider.disabled=!hardwareZoom;
  autoCountReady=true;autoCountBtn.disabled=false;autoCountBtn.textContent='Vypnúť automatické počítanie';camStatus.textContent='Načítavam skener terča…';
  try{await loadOpenCv();}catch(e){autoCountReady=false;autoCountSession=false;zoomSlider.disabled=false;autoCountBtn.textContent='Naskenovať terč a počítať';camStatus.textContent=e.message;return;}
  boardTransform=null;lastFrame=null;motionFrame=null;lastBoardScanAt=0;autoCountTimer=setInterval(detectNewDart,900);camStatus.textContent=hardwareZoom?'Hľadám terč · optický zoom':'Hľadám terč · optický zoom na tomto zariadení nie je dostupný';
@@ -247,7 +249,7 @@ function detectDartboard(){
  let best=null;
  try{
   cv.cvtColor(src,gray,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(gray,blur,new cv.Size(5,5),1.2);cv.Canny(blur,edges,45,130);
-  cv.findContours(edges,contours,hierarchy,cv.RETR_LIST,cv.CHAIN_APPROX_NONE);
+  cv.findContours(edges,contours,hierarchy,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);
   const image=frameContext.getImageData(0,0,320,240).data;
   const sample=(cx,cy,a,b,angle,r)=>{let hits=0;for(let i=0;i<36;i++){const q=i*Math.PI/18,co=Math.cos(angle),si=Math.sin(angle),x=Math.round(cx+co*a*r*Math.cos(q)-si*b*r*Math.sin(q)),y=Math.round(cy+si*a*r*Math.cos(q)+co*b*r*Math.sin(q));if(x<1||x>=319||y<1||y>=239)continue;const k=(y*320+x)*4,max=Math.max(image[k],image[k+1],image[k+2]),min=Math.min(image[k],image[k+1],image[k+2]);if(max-min>32&&max>70)hits++;}return hits;};
   for(let i=0;i<contours.size();i++){
@@ -278,7 +280,9 @@ function detectNewDart(){
  if(!autoCountReady||autoZoomChanging||pendingHit||autoAwaitingReset||!activeStream||state.turn!==0||state.over||state.turnComplete||state.darts.length>=3)return;
  const current=captureFrame();if(!current)return;
  const now=Date.now();
- if(!boardTransform||now-lastBoardScanAt>1400){
+ // Board detection is the expensive OpenCV step. Reuse a stable calibration and
+ // only rescan occasionally, instead of monopolizing the UI thread every second.
+ if(!boardTransform||now-lastBoardScanAt>10000){
   const found=detectDartboard();lastBoardScanAt=now;
   if(found){boardTransform=found;drawScanOverlay();camStatus.textContent='Terč nájdený · uhly a polia automaticky prispôsobené';}
   else if(!boardTransform){scanOverlay.classList.add('hidden');camStatus.textContent='Hľadám celý terč v obraze · oddiaľ kameru, ak sa nezmestí';lastFrame=current;motionFrame=current;return;}
