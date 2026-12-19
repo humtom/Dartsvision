@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<title>DartVision</title>
+<style>
+:root{color-scheme:dark;--bg:#101820;--panel:#192630;--muted:#9aabb7;--green:#42d392;--line:#2c414e}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#101820,#14232d);color:#f4f7f8;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:18px 18px 12px;display:flex;justify-content:space-between;align-items:center;max-width:980px;margin:auto}
+.logo{font-weight:900;letter-spacing:2px;font-size:20px}.logo span{color:var(--green)}.pill{font-size:12px;color:var(--green);border:1px solid #28684f;border-radius:20px;padding:5px 10px}
+main{max-width:980px;margin:auto;padding:10px 16px 40px;display:grid;gap:14px}
+.panel{background:#192630;border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 12px 30px #0002}
+h2{font-size:16px;margin:0 0 12px} .muted{color:var(--muted);font-size:13px}
+.scores{display:grid;grid-template-columns:1fr 1fr;gap:10px}.score{background:#22333e;border-radius:14px;padding:14px}.score.active{outline:2px solid var(--green)}
+.score small{color:var(--muted)}.points{font-size:38px;font-weight:800;line-height:1.2;margin:5px 0}.stats{font-size:12px;color:var(--muted)}
+button,select{background:#263b47;color:white;border:1px solid #3b5361;border-radius:11px;padding:11px 14px;font:inherit}
+button.primary{background:var(--green);color:#082116;border:0;font-weight:800}button:disabled{opacity:.45}
+.controls{display:flex;flex-wrap:wrap;gap:8px}.camera{position:relative;background:#071016;border-radius:14px;overflow:hidden;aspect-ratio:4/3;display:grid;place-items:center}
+video{width:100%;height:100%;object-fit:cover}.camera-placeholder{position:absolute;text-align:center;padding:20px;color:var(--muted)}
+.camera-status{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:10px}
+.board-wrap{display:flex;justify-content:center;padding:5px}.board{width:min(82vw,330px);height:auto;touch-action:manipulation;cursor:crosshair}
+.board-note{text-align:center;color:var(--muted);font-size:12px;margin-top:5px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center}.hidden{display:none!important}
+.notice{font-size:12px;line-height:1.5;color:#b8c7ce;background:#21343f;border-radius:10px;padding:10px}
+.log{display:flex;gap:8px;flex-wrap:wrap}.dart{background:#263b47;border-radius:8px;padding:6px 9px;font-size:13px}
+@media(min-width:760px){main{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}}
+</style></head>
+<body>
+<header><div class="logo">DART<span>VISION</span></div><div class="pill">BETA · BEZ PREDPLATNÉHO</div></header>
+<main>
+<section class="panel">
+ <h2>Hra · 501</h2>
+ <div class="scores">
+  <div class="score active" id="playerCard"><small>TY</small><div class="points" id="playerScore">501</div><div class="stats" id="playerStats">Priemer: —</div></div>
+  <div class="score" id="aiCard"><small>AI · <span id="levelLabel">Stredná</span></small><div class="points" id="aiScore">501</div><div class="stats" id="aiStats">Priemer: —</div></div>
+ </div>
+ <div class="row" style="margin-top:14px"><span class="muted" id="turnLabel">Tvoj ťah · 3 šípky</span><button class="primary" id="newGame">Nová hra</button></div>
+ <div style="margin-top:12px"><label class="muted" for="level">Obtiažnosť AI</label><br><select id="level"><option value="easy">Ľahká</option><option value="medium" selected>Stredná</option><option value="hard">Ťažká</option></select></div>
+</section>
+<section class="panel">
+ <h2>Kamera terča</h2>
+ <div class="camera"><video id="video" autoplay playsinline muted class="hidden"></video><div id="camPlaceholder" class="camera-placeholder"><div style="font-size:34px">◎</div><b>Kamera nie je zapnutá</b><div class="muted">Umiestni telefón tak, aby bolo vidieť celý terč.</div></div></div>
+ <div class="camera-status"><span class="muted" id="camStatus">Čaká sa na povolenie kamery</span><button class="primary" id="cameraBtn">Zapnúť kameru</button></div>
+ <p class="notice" style="margin-bottom:0">Táto prvá verzia zobrazuje živý obraz z kamery. Automatické rozpoznávanie zapichnutých šípok ešte nie je implementované; na otestovanie hry môžeš zatiaľ označovať zásahy ťuknutím na terč nižšie.</p>
+</section>
+<section class="panel wide">
+ <div class="row"><h2>Terč · zadaj zásah</h2><span class="muted">Ťukni na pole</span></div>
+ <div class="board-wrap"><svg id="board" class="board" viewBox="-110 -110 220 220" role="img" aria-label="Terč na zadávanie zásahov"></svg></div>
+ <div class="board-note">Kliknutím vyberieš číslo a násobiteľ. Stred = 50 / 25 bodov.</div>
+ <div class="row" style="margin-top:14px"><div><div class="muted">Vybraný zásah</div><b id="selectedHit">—</b></div><button class="primary" id="addHit" disabled>Pridať šípku</button></div>
+</section>
+<section class="panel wide">
+ <div class="row"><h2>Aktuálny náhod</h2><span class="muted" id="dartsLeft">0 / 3 šípky</span></div>
+ <div class="log" id="throwLog"><span class="muted">Zatiaľ bez hodov.</span></div>
+ <div class="controls" style="margin-top:14px"><button id="undo">Vrátiť poslednú šípku</button><button id="nextTurn">Ukončiť ťah</button></div>
+ <p class="muted" id="message" aria-live="polite">Začni novú hru alebo zadaj svoj prvý zásah.</p>
+</section>
+</main>
+<script>
+const svg=document.getElementById('board'), nums=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+let state={scores:[501,501],turn:0,darts:[],history:[],totals:[0,0],visits:[0,0],selected:null,over:false};
+const NS='http://www.w3.org/2000/svg';
+function el(tag,attrs){let n=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,v));return n}
+function drawBoard(){
+ svg.innerHTML='';
+ const colors=['#171b1e','#e7e2d5','#171b1e','#e7e2d5'];
+ function ring(r1,r2,fill){svg.appendChild(el('circle',{r:(r1+r2)/2,fill,stroke:'#111','stroke-width':'.8'}));svg.lastChild.setAttribute('stroke-width',Math.max(.5,r2-r1))}
+ // alternating single wedges, double and triple rings
+ for(let i=0;i<20;i++){
+  let a0=(i*18-99)*Math.PI/180,a1=((i+1)*18-99)*Math.PI/180;
+  function sector(inner,outer,fill){
+   let p1=[inner*Math.cos(a0),inner*Math.sin(a0)],p2=[outer*Math.cos(a0),outer*Math.sin(a0)],p3=[outer*Math.cos(a1),outer*Math.sin(a1)],p4=[inner*Math.cos(a1),inner*Math.sin(a1)];
+   let d=`M${p1} L${p2} A${outer} ${outer} 0 0 1 ${p3} L${p4} A${inner} ${inner} 0 0 0 ${p1} Z`;
+   let path=el('path',{d,fill,stroke:'#777','stroke-width':'.45','data-i':i});svg.appendChild(path);
+  }
+  let c=i%2?'#e7e2d5':'#161b1f',red=i%2?'#d94c43':'#2e9b65';
+  sector(12,48,c);sector(48,57,red);sector(57,92,c);sector(92,100,red);
+  let t=el('text',{x:105*Math.cos((a0+a1)/2),y:105*Math.sin((a0+a1)/2)+3,'text-anchor':'middle','font-size':'7',fill:'#fff'});t.textContent=nums[i];svg.appendChild(t);
+ }
+ svg.appendChild(el('circle',{r:12,fill:'#2e9b65',stroke:'#111','stroke-width':'.8'}));
+ svg.appendChild(el('circle',{r:6,fill:'#d94c43',stroke:'#111','stroke-width':'.8'}));
+ svg.addEventListener('click',pickHit);
+}
+function pickHit(e){
+ if(state.over||state.turn!==0||state.darts.length>=3)return;
+ const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(svg.getScreenCTM().inverse());
+ let r=Math.hypot(q.x,q.y),a=(Math.atan2(q.y,q.x)*180/Math.PI+99+360)%360,idx=Math.floor(a/18)%20,n=nums[idx],mult= r<6?0:r<12?1:r<48?1:r<57?3:r<92?1:2;
+ let value=r<6?50:r<12?25:n*mult,label=r<6?'Bullseye':r<12?'Outer bull':mult===1?'S'+n:mult===2?'D'+n:'T'+n;
+ state.selected={value,label};document.getElementById('selectedHit').textContent=label+' · '+value;document.getElementById('addHit').disabled=false;
+}
+function render(){
+ document.getElementById('playerScore').textContent=state.scores[0];document.getElementById('aiScore').textContent=state.scores[1];
+ document.getElementById('playerCard').classList.toggle('active',state.turn===0);document.getElementById('aiCard').classList.toggle('active',state.turn===1);
+ document.getElementById('turnLabel').textContent=state.over?'Hra skončila':(state.turn===0?'Tvoj ťah':'Ťah AI')+' · '+(3-state.darts.length)+' šípky';
+ document.getElementById('dartsLeft').textContent=state.darts.length+' / 3 šípky';
+ document.getElementById('playerStats').textContent='Priemer: '+(state.visits[0]?((state.totals[0]/state.visits[0])*3).toFixed(1):'—');
+ document.getElementById('aiStats').textContent='Priemer: '+(state.visits[1]?((state.totals[1]/state.visits[1])*3).toFixed(1):'—');
+ document.getElementById('throwLog').innerHTML=state.darts.length?state.darts.map(d=>`<span class="dart">${d.label} · ${d.value}</span>`).join(''):'<span class="muted">Zatiaľ bez hodov.</span>';
+ document.getElementById('addHit').disabled=!state.selected||state.turn!==0||state.over||state.darts.length>=3;
+ document.getElementById('undo').disabled=!state.history.length;
+ document.getElementById('nextTurn').disabled=state.over||state.darts.length===0;
+}
+function add(value,label){
+ let before=state.scores[state.turn],after=before-value;
+ if(after<0||after===1){document.getElementById('message').textContent='Bust! Skóre sa vráti na začiatok ťahu.';state.darts.push({value:0,label:'Bust'});state.scores[state.turn]=state.history.findLast(h=>h.turn===state.turn&&h.start!==undefined)?.start??before;state.darts.length=3;}
+ else{state.history.push({turn:state.turn,score:before,start:state.darts.length===0?before:undefined,dart:{value,label}});state.scores[state.turn]=after;state.darts.push({value,label});if(after===0){state.over=true;document.getElementById('message').textContent=(state.turn===0?'Vyhral si!':'AI vyhrala!')+' 🎯';}}
+ state.totals[state.turn]+=value;if(state.darts.length===3&&!state.over){state.visits[state.turn]++;}state.selected=null;document.getElementById('selectedHit').textContent='—';render();
+ if(state.turn===0&&state.darts.length===3&&!state.over)setTimeout(aiTurn,700);
+}
+function aiTurn(){
+ if(state.over)return;state.turn=1;state.darts=[];let level=document.getElementById('level').value;let avg=level==='easy'?28:level==='hard'?62:45;
+ let remaining=3;function one(){if(!remaining||state.over)return;let val=Math.max(0,Math.min(state.scores[1],Math.round(Math.random()*avg*2)));if(state.scores[1]-val===1)val=0;addAI(val);remaining--;if(remaining)setTimeout(one,450);else{state.visits[1]++;state.turn=0;state.darts=[];render();}}
+ function addAI(v){state.scores[1]-=v;state.totals[1]+=v;state.darts.push({value:v,label:'AI'});if(state.scores[1]===0){state.over=true;document.getElementById('message').textContent='AI vyhrala!';}render();}
+ one();
+}
+document.getElementById('addHit').onclick=()=>{if(state.selected)add(state.selected.value,state.selected.label)};
+document.getElementById('newGame').onclick=()=>{state={scores:[501,501],turn:0,darts:[],history:[],totals:[0,0],visits:[0,0],selected:null,over:false};document.getElementById('message').textContent='Nová hra začala. Tvoj ťah!';render()};
+document.getElementById('nextTurn').onclick=()=>{if(state.turn===0&&state.darts.length){state.visits[0]++;state.turn=1;state.darts=[];render();setTimeout(aiTurn,400)}};
+document.getElementById('undo').onclick=()=>{let h=state.history.pop();if(h){state.scores[h.turn]=h.score;state.darts.pop();state.selected=null;render()}};
+document.getElementById('level').onchange=e=>document.getElementById('levelLabel').textContent={easy:'Ľahká',medium:'Stredná',hard:'Ťažká'}[e.target.value];
+const video=document.getElementById('video');
+const cameraBtn=document.getElementById('cameraBtn');
+const camStatus=document.getElementById('camStatus');
+let activeStream=null;
+async function startCamera(){
+ cameraBtn.disabled=true;
+ camStatus.textContent='Kontrolujem prístup ku kamere…';
+ try{
+  if(!window.isSecureContext){
+   throw new Error('SECURE_CONTEXT');
+  }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+   throw new Error('MEDIA_API');
+  }
+  let stream;
+  try{
+   stream=await navigator.mediaDevices.getUserMedia({
+    audio:false,
+    video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}
+   });
+  }catch(err){
+   if(err.name==='NotAllowedError'||err.name==='NotFoundError'||err.name==='NotReadableError') throw err;
+   stream=await navigator.mediaDevices.getUserMedia({audio:false,video:true});
+  }
+  activeStream=stream;
+  video.srcObject=stream;
+  video.classList.remove('hidden');
+  document.getElementById('camPlaceholder').classList.add('hidden');
+  await video.play();
+  camStatus.textContent='Kamera je aktívna · '+(stream.getVideoTracks()[0]?.label||'video');
+  cameraBtn.textContent='Vypnúť kameru';
+  cameraBtn.disabled=false;
+  cameraBtn.onclick=stopCamera;
+ }catch(e){
+  const messages={
+   SECURE_CONTEXT:'Toto otvorenie stránky nepodporuje kameru. Otvor DartVision cez HTTPS adresu v Safari.',
+   MEDIA_API:'Prehliadač neposkytuje prístup ku kamere. Otvor stránku v Safari cez HTTPS.',
+   NotAllowedError:'Safari zamietlo prístup ku kamere. V Nastavenia → Safari → Kamera povoľ prístup a skús znova.',
+   NotFoundError:'Nepodarilo sa nájsť kameru.',
+   NotReadableError:'Kameru používa iná aplikácia. Zavri ju a skús znova.',
+   SecurityError:'Kamera je zablokovaná bezpečnostnými nastaveniami. Použi HTTPS a Safari.'
+  };
+  camStatus.textContent=messages[e.message]||messages[e.name]||('Kamera sa nedá spustiť: '+(e.message||e.name));
+  cameraBtn.disabled=false;
+ }
+}
+function stopCamera(){
+ if(activeStream) activeStream.getTracks().forEach(track=>track.stop());
+ activeStream=null;
+ video.srcObject=null;
+ video.classList.add('hidden');
+ document.getElementById('camPlaceholder').classList.remove('hidden');
+ camStatus.textContent='Kamera je vypnutá';
+ cameraBtn.textContent='Zapnúť kameru';
+ cameraBtn.disabled=false;
+ cameraBtn.onclick=startCamera;
+}
+cameraBtn.onclick=startCamera;
+drawBoard();render();
+</script></body></html>
