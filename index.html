@@ -34,7 +34,7 @@ video{width:100%;height:100%;object-fit:cover;transform-origin:center center;wil
  <h2>Hra · 501</h2>
  <div class="scores">
   <div class="score active" id="playerCard"><small>TY</small><div class="points" id="playerScore">501</div><div class="stats" id="playerStats">Priemer: —</div></div>
-  <div class="score" id="aiCard"><small>AI · priemer 20 bodov/šípku</small><div class="points" id="aiScore">501</div><div class="stats" id="aiStats">Priemer: —</div></div>
+  <div class="score" id="aiCard"><small>AI · priemer 20 bodov/3 šípky</small><div class="points" id="aiScore">501</div><div class="stats" id="aiStats">Priemer: —</div></div>
  </div>
  <p class="muted" style="margin:10px 0 0">501 · priamy štart, zakončenie na double. Bust ruší celý ťah.</p>
  <div class="row" style="margin-top:14px"><span class="muted" id="turnLabel">Tvoj ťah · 3 šípky</span><button class="primary" id="newGame">Nová hra</button></div>
@@ -45,7 +45,8 @@ video{width:100%;height:100%;object-fit:cover;transform-origin:center center;wil
  <div class="zoom-control"><label class="muted" for="zoomSlider">Zoom</label><input id="zoomSlider" type="range" min="1" max="5" step="0.1" value="1" aria-label="Zoom kamery od 1× do 5×" disabled><output class="zoom-value" id="zoomValue" for="zoomSlider">1×</output></div>
  <div class="camera-status"><span class="muted" id="camStatus">Čaká sa na povolenie kamery</span><button class="primary" id="cameraBtn">Zapnúť kameru</button></div>
  <div class="controls" style="margin-top:10px"><button id="autoCountBtn" disabled>Nastaviť automatické počítanie</button></div>
- <p class="notice" style="margin-bottom:0">Automatické počítanie používa porovnanie obrazu pred a po hode. Pre správne skóre najprv nastav terč v zábere kamery. Svetelné zmeny môžu ovplyvniť rozpoznanie; zásah môžeš opraviť ručne na terči nižšie.</p>
+ <div id="autoCandidate" class="controls hidden" style="margin-top:8px"><button id="confirmCandidate" class="primary">Potvrdiť zásah</button><button id="rejectCandidate">Zahodiť rozpoznanie</button></div>
+ <p class="notice" style="margin-bottom:0">Kamera navrhne zásah po hode; potvrď ho, aby sa pripočítal. Po kole a AI odstráň šípky z terča a stlač „Pripraviť ďalší ťah“.</p>
 </section>
 <section class="panel wide">
  <div class="row"><h2>Terč · zadaj zásah</h2><span class="muted">Ťukni na pole</span></div>
@@ -105,6 +106,7 @@ function render(){
  document.getElementById('nextTurn').disabled=state.over||state.turn!==0||state.turnComplete||state.darts.length===0;
 }
 function add(value,label){
+ pendingHit=null;autoCandidate.classList.add('hidden');
  const player=state.turn,before=state.scores[player],after=before-value,isDouble=/^D\d+$/.test(label)||label==='Bullseye';
  state.history.push({scores:[...state.scores],turn:state.turn,darts:state.darts.map(d=>({...d})),totals:[...state.totals],visits:[...state.visits],over:state.over,turnComplete:state.turnComplete,visitStart:[...state.visitStart]});
  state.darts.push({value,label});
@@ -127,7 +129,7 @@ function scheduleAiTurn(delay){clearTimeout(aiTimer);aiTimer=setTimeout(()=>{aiT
 function aiTurn(){
  if(state.over)return;clearTimeout(aiTimer);const generation=++aiGeneration;state.turn=1;state.darts=[];state.turnComplete=false;state.visitStart[1]=state.scores[1];
  let remaining=3;
- function randomHit(){const roll=Math.random(),n=1+Math.floor(Math.random()*20);if(roll<.41)return{value:n,label:'S'+n};if(roll<.72)return{value:n*2,label:'D'+n};if(roll<.94)return{value:n*3,label:'T'+n};return Math.random()<.5?{value:25,label:'Outer bull'}:{value:50,label:'Bullseye'};}
+ function randomHit(){const roll=Math.random(),n=1+Math.floor(Math.random()*20);if(roll<.3392)return{value:n,label:'S'+n};if(roll<.4392)return{value:n*2,label:'D'+n};if(roll<.4592)return{value:n*3,label:'T'+n};if(roll<.4692)return Math.random()<.5?{value:25,label:'Outer bull'}:{value:50,label:'Bullseye'};return{value:0,label:'Miss'};}
  function later(callback){aiTimer=setTimeout(()=>{if(generation===aiGeneration){aiTimer=null;callback();}},450)}
  function finish(){if(generation!==aiGeneration)return;aiTimer=null;state.turn=0;state.darts=[];state.turnComplete=false;state.visitStart[0]=state.scores[0];state.history=[];if(autoCountReady){autoAwaitingReset=true;autoCountBtn.disabled=false;autoCountBtn.textContent='Pripraviť ďalší ťah';camStatus.textContent='Odstráň šípky z terča a stlač „Pripraviť ďalší ťah“.';}render();}
  function one(){
@@ -148,7 +150,7 @@ function aiTurn(){
  one();
 }
 document.getElementById('addHit').onclick=()=>{if(state.selected)add(state.selected.value,state.selected.label)};
-document.getElementById('newGame').onclick=()=>{clearTimeout(aiTimer);aiTimer=null;aiGeneration++;autoAwaitingReset=autoCountReady;state={scores:[501,501],turn:0,darts:[],history:[],totals:[0,0],visits:[0,0],selected:null,over:false,turnComplete:false,visitStart:[501,501]};if(autoAwaitingReset){autoCountBtn.disabled=false;autoCountBtn.textContent='Pripraviť ďalší ťah';}document.getElementById('message').textContent='Nová hra začala. Tvoj ťah!';render()};
+document.getElementById('newGame').onclick=()=>{clearTimeout(aiTimer);aiTimer=null;aiGeneration++;pendingHit=null;autoCandidate.classList.add('hidden');autoAwaitingReset=autoCountReady;state={scores:[501,501],turn:0,darts:[],history:[],totals:[0,0],visits:[0,0],selected:null,over:false,turnComplete:false,visitStart:[501,501]};if(autoAwaitingReset){autoCountBtn.disabled=false;autoCountBtn.textContent='Pripraviť ďalší ťah';}document.getElementById('message').textContent='Nová hra začala. Tvoj ťah!';render()};
 document.getElementById('nextTurn').onclick=()=>{if(state.turn===0&&state.darts.length&&!state.turnComplete){state.visits[0]++;state.turnComplete=true;state.selected=null;autoAwaitingReset=autoCountReady;if(autoAwaitingReset){autoCountBtn.textContent='AI ťahuje…';autoCountBtn.disabled=true;}render();scheduleAiTurn(400)}};
 document.getElementById('undo').onclick=()=>{let h=state.history.pop();if(h){clearTimeout(aiTimer);aiTimer=null;aiGeneration++;autoAwaitingReset=false;if(autoCountReady){autoCountBtn.disabled=false;autoCountBtn.textContent='Vypnúť automatické počítanie';}Object.assign(state,{scores:h.scores,turn:h.turn,darts:h.darts,totals:h.totals,visits:h.visits,over:h.over,turnComplete:h.turnComplete,visitStart:h.visitStart,selected:null});if(autoCountReady){lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;}render()}};
 const video=document.getElementById('video');
@@ -159,7 +161,7 @@ const zoomValue=document.getElementById('zoomValue');
 let activeStream=null;
 let hardwareZoom=null;
 let zoomRequest=0;
-let autoCountReady=false, autoCountSession=false, autoAwaitingReset=false, calibrationStep=0, boardCenter=null, boardRadius=0, boardTopAngle=0, lastFrame=null, motionFrame=null, autoCountTimer=null, lastDetectedAt=0, motionDetectedAt=0, lastBaselineAt=0, candidatePoint=null, candidateFrames=0, aiTimer=null, aiGeneration=0;
+let autoCountReady=false, autoCountSession=false, autoAwaitingReset=false, calibrationStep=0, boardCenter=null, boardRadius=0, boardTopAngle=0, lastFrame=null, motionFrame=null, autoCountTimer=null, lastDetectedAt=0, motionDetectedAt=0, lastBaselineAt=0, candidatePoint=null, candidateFrames=0, pendingHit=null, aiTimer=null, aiGeneration=0;
 function updateZoomLabel(value){zoomValue.value=Number(value).toFixed(1).replace(/\.0$/,'')+'×';zoomValue.textContent=zoomValue.value}
 async function setZoom(value){
  const request=++zoomRequest, desired=Number(value);
@@ -176,6 +178,11 @@ async function setZoom(value){
 }
 zoomSlider.addEventListener('input',()=>setZoom(zoomSlider.value));
 const autoCountBtn=document.getElementById('autoCountBtn');
+const autoCandidate=document.getElementById('autoCandidate');
+const confirmCandidate=document.getElementById('confirmCandidate');
+const rejectCandidate=document.getElementById('rejectCandidate');
+confirmCandidate.onclick=()=>{if(!pendingHit||state.turn!==0||state.over)return;const hit=pendingHit;pendingHit=null;autoCandidate.classList.add('hidden');document.getElementById('message').textContent='Započítaný zásah: '+hit.label+' · '+hit.value;add(hit.value,hit.label)};
+rejectCandidate.onclick=()=>{pendingHit=null;autoCandidate.classList.add('hidden');lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;camStatus.textContent='Rozpoznanie zahodené · môžeš hádzať ďalej.';};
 const frameCanvas=document.createElement('canvas');frameCanvas.width=320;frameCanvas.height=240;
 const frameContext=frameCanvas.getContext('2d',{willReadFrequently:true});
 function captureFrame(){
@@ -202,7 +209,7 @@ video.addEventListener('click',event=>{
 autoCountBtn.onclick=async()=>{
  if(!activeStream)return;
  if(autoAwaitingReset){lastFrame=captureFrame();motionFrame=lastFrame;lastBaselineAt=Date.now();motionDetectedAt=0;candidatePoint=null;candidateFrames=0;autoAwaitingReset=false;autoCountBtn.textContent='Vypnúť automatické počítanie';camStatus.textContent='Terč je pripravený · môžeš hádzať.';return;}
- if(autoCountReady){autoCountReady=false;autoCountSession=false;calibrationStep=0;clearInterval(autoCountTimer);autoCountTimer=null;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;await setZoom(zoomSlider.value);autoCountBtn.textContent='Nastaviť automatické počítanie';camStatus.textContent='Automatické počítanie je vypnuté';return;}
+ if(autoCountReady){autoCountReady=false;autoCountSession=false;autoAwaitingReset=false;pendingHit=null;autoCandidate.classList.add('hidden');calibrationStep=0;clearInterval(autoCountTimer);autoCountTimer=null;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;await setZoom(zoomSlider.value);autoCountBtn.textContent='Nastaviť automatické počítanie';camStatus.textContent='Automatické počítanie je vypnuté';return;}
  zoomSlider.value='1';await setZoom(1);autoCountSession=true;
  autoCountBtn.disabled=true;autoCountBtn.textContent='Ťukni na stred terča…';calibrationStep=1;
  camStatus.textContent='Ťukni do obrazu kamery presne na stred terča.';
@@ -219,7 +226,7 @@ function scorePoint(x,y){
  return{value:number*multiplier,label:(multiplier===3?'T':multiplier===2?'D':'S')+number};
 }
 function detectNewDart(){
- if(!autoCountReady||autoAwaitingReset||calibrationStep||!activeStream||state.turn!==0||state.over||state.turnComplete||state.darts.length>=3)return;
+ if(!autoCountReady||pendingHit||autoAwaitingReset||calibrationStep||!activeStream||state.turn!==0||state.over||state.turnComplete||state.darts.length>=3)return;
  const current=captureFrame();if(!current)return;
  if(!lastFrame||!motionFrame){lastFrame=current;motionFrame=current;lastBaselineAt=Date.now();return;}
  const now=Date.now(),pixels=320*240;
@@ -260,9 +267,10 @@ function detectNewDart(){
  candidatePoint={x:largest.x,y:largest.y};
  if(candidateFrames<3)return;
  const hit=scorePoint(largest.x,largest.y);if(!hit)return;
- lastDetectedAt=now;lastFrame=current;lastBaselineAt=now;motionDetectedAt=0;candidatePoint=null;candidateFrames=0;
- document.getElementById('message').textContent='Automaticky rozpoznaný zásah: '+hit.label+' · '+hit.value;
- add(hit.value,hit.label);
+ lastFrame=current;lastBaselineAt=now;motionDetectedAt=0;candidatePoint=null;candidateFrames=0;lastDetectedAt=now;pendingHit=hit;
+ confirmCandidate.textContent='Započítať '+hit.label+' · '+hit.value;
+ autoCandidate.classList.remove('hidden');
+ document.getElementById('message').textContent='Kamera rozpoznala možný zásah. Potvrď ho, ak si práve hodil šípku.';
 }
 function resetZoom(){
  zoomRequest++;
@@ -323,7 +331,7 @@ async function startCamera(){
 function stopCamera(){
  if(activeStream) activeStream.getTracks().forEach(track=>track.stop());
  activeStream=null;
- clearInterval(autoCountTimer);autoCountTimer=null;autoCountReady=false;autoCountSession=false;calibrationStep=0;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;autoCountBtn.disabled=true;autoCountBtn.textContent='Nastaviť automatické počítanie';
+ clearInterval(autoCountTimer);autoCountTimer=null;autoCountReady=false;autoCountSession=false;autoAwaitingReset=false;pendingHit=null;autoCandidate.classList.add('hidden');calibrationStep=0;lastFrame=null;motionFrame=null;candidatePoint=null;candidateFrames=0;autoCountBtn.disabled=true;autoCountBtn.textContent='Nastaviť automatické počítanie';
  resetZoom();
  video.srcObject=null;
  video.classList.add('hidden');
